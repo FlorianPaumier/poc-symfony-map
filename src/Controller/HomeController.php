@@ -8,31 +8,58 @@ use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
 class HomeController extends AbstractController
 {
-    #[Route('/', name: 'app_home')]
-    public function index(PointRepository $pointRepository): JsonResponse
+    private const MAX_PAGE_SIZE = 500;
+
+    #[Route('/', name: 'app_home', methods: ['GET'])]
+    public function index(Request $request, PointRepository $pointRepository): JsonResponse
     {
-        return $this->json($pointRepository->paginate());
+        $limit = min(max((int) $request->query->get('limit', 100), 1), self::MAX_PAGE_SIZE);
+        $offset = max((int) $request->query->get('offset', 0), 0);
+
+        return $this->json($pointRepository->findPageAsGeoJson($limit, $offset));
     }
 
-    #[Route('/point', name: 'app_point')]
+    #[Route('/point', name: 'app_point', methods: ['POST'])]
     public function point(
         EntityManagerInterface $entityManager,
         Request $request,
         PointRepository $pointRepository
     ): JsonResponse {
-        $payload = $request->getPayload()->all();
-        $geometry = $payload['geometry'] ?? [];
+        $geometry = $request->getPayload()->all()['geometry'] ?? null;
 
-        $coord = join( ' ', $geometry);
-        $point = (new Point())->setGeometry("POINT($coord)");
+        // Expect [longitude, latitude] as numbers within valid WGS84 ranges.
+        if (
+            !is_array($geometry)
+            || count($geometry) !== 2
+            || !is_numeric($geometry[0])
+            || !is_numeric($geometry[1])
+            || abs((float) $geometry[0]) > 180
+            || abs((float) $geometry[1]) > 90
+        ) {
+            return $this->json(
+                ['error' => 'geometry must be [longitude, latitude] within WGS84 bounds'],
+                Response::HTTP_BAD_REQUEST
+            );
+        }
+
+        // Cast to float so only numeric literals reach the WKT string.
+        $point = (new Point())->setGeometry(sprintf(
+            'POINT(%F %F)',
+            (float) $geometry[0],
+            (float) $geometry[1]
+        ));
 
         $entityManager->persist($point);
         $entityManager->flush();
 
-        return $this->json($pointRepository->findAll());
+        return $this->json(
+            ['id' => $point->getId(), 'geometry' => $point->getGeometry()],
+            Response::HTTP_CREATED
+        );
     }
 }

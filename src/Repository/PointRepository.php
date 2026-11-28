@@ -16,18 +16,28 @@ class PointRepository extends ServiceEntityRepository
         parent::__construct($registry, Point::class);
     }
 
-    public function paginate()
+    /**
+     * Returns one page of points as GeoJSON geometries.
+     *
+     * @return list<array{id: int, geometry: string}>
+     */
+    public function findPageAsGeoJson(int $limit, int $offset): array
     {
-        $name = $this->getClassMetadata()->getTableName();
+        $table = $this->getClassMetadata()->getTableName();
 
-        $sql = "
-        SELECT ST_AsGeoJSON(geometry) as geometry
-          FROM $name
-    ";
+        $sql = sprintf(
+            'SELECT id, ST_AsGeoJSON(geometry) AS geometry FROM %s ORDER BY id LIMIT :limit OFFSET :offset',
+            $table
+        );
 
-        $stmt = $this->getEntityManager()->getConnection()->prepare($sql);
-        $result = $stmt->executeQuery();
-        return $result->fetchAllAssociative();
+        $connection = $this->getEntityManager()->getConnection();
 
+        return $connection->fetchAllAssociative($sql, [
+            'limit' => $limit,
+            'offset' => $offset,
+        ], [
+            'limit' => \Doctrine\DBAL\ParameterType::INTEGER,
+            'offset' => \Doctrine\DBAL\ParameterType::INTEGER,
+        ]);
     }
 }
